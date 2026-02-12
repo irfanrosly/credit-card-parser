@@ -1,453 +1,509 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { useDropzone } from 'react-dropzone';
 import * as pdfjsLib from 'pdfjs-dist';
-import styled, { css } from 'styled-components';
+import styled, { css, keyframes } from 'styled-components';
 import { parseStatement, Transaction } from './lib/utils';
 import { Category } from './lib/categoryRules';
+
 // --- Worker Configuration ---
-// Ensure this version matches your installed pdfjs-dist version
 pdfjsLib.GlobalWorkerOptions.workerSrc = `//unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
 
-// --- Styled Components ---
-
-const Container = styled.div`
-  max-width: 1000px;
-  margin: 0 auto;
-  padding: 3rem 1.5rem;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  color: #1a202c;
+// --- Animations ---
+const slideIn = keyframes`
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
 `;
 
-const Header = styled.div`
-  margin-bottom: 2rem;
+const fadeIn = keyframes`
+  from { opacity: 0; }
+  to { opacity: 1; }
+`;
+
+// --- Layout Components ---
+
+const PageWrapper = styled.div`
+  min-height: 100vh;
+  background-color: #f3f4f6;
+  padding: 2rem;
+  font-family: 'Inter', sans-serif;
+  color: #1f2937;
+`;
+
+const Container = styled.div`
+  max-width: 1400px;
+  margin: 0 auto;
+`;
+
+const Header = styled.header`
   display: flex;
   justify-content: space-between;
   align-items: center;
-`;
-
-const PageTitle = styled.h1`
-  font-size: 1.875rem;
-  font-weight: 700;
-  color: #2d3748;
-`;
-
-const Card = styled.div`
-  background: white;
-  padding: 2rem;
-  border-radius: 12px;
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
-  border: 1px solid #edf2f7;
   margin-bottom: 2rem;
 `;
 
-const Title = styled.h2`
-  font-size: 1.25rem;
-  font-weight: 600;
-  margin-bottom: 1.5rem;
-  color: #2d3748;
-  border-bottom: 2px solid #edf2f7;
-  padding-bottom: 0.75rem;
+const Logo = styled.h1`
+  font-size: 1.5rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #111827;
 `;
 
-const FormGroup = styled.div`
-  margin-bottom: 1.5rem;
+// --- Hero Section ---
+const SummarySection = styled.div`
+  width: 100%;
+  margin-bottom: 2.5rem;
 `;
 
-const Label = styled.label`
-  display: block;
+const HeroCard = styled.div`
+  background: linear-gradient(135deg, #111827 0%, #1f2937 100%);
+  color: white;
+  border-radius: 24px;
+  padding: 3rem;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+`;
+
+// --- Grid ---
+const CategoryGrid = styled.div`
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1.5rem;
+  padding-bottom: 4rem;
+`;
+
+// --- Cards ---
+const CategoryCard = styled.div`
+  background: white;
+  border-radius: 24px;
+  padding: 1.5rem;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+  border: 1px solid #e5e7eb;
+  transition: transform 0.2s, box-shadow 0.2s;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  height: 200px; /* Fixed height for consistent grid */
+  justify-content: space-between;
+
+  &:hover {
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+    transform: translateY(-4px);
+    border-color: #d1d5db;
+  }
+`;
+
+// --- Side Sheet (Drawer) Components ---
+
+const Overlay = styled.div`
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.3);
+  z-index: 40;
+  animation: ${fadeIn} 0.2s ease-out;
+  backdrop-filter: blur(2px);
+`;
+
+const SideSheet = styled.div`
+  position: fixed;
+  top: 0; right: 0; bottom: 0;
+  width: 100%;
+  max-width: 500px;
+  background: white;
+  z-index: 50;
+  box-shadow: -10px 0 25px -5px rgba(0, 0, 0, 0.1);
+  animation: ${slideIn} 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  display: flex;
+  flex-direction: column;
+`;
+
+const SheetHeader = styled.div`
+  padding: 2rem;
+  border-bottom: 1px solid #f3f4f6;
+  background: #fff;
+`;
+
+const SheetTitle = styled.h2`
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+`;
+
+const SheetContent = styled.div`
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 2rem 2rem 2rem;
+`;
+
+const CloseButton = styled.button`
+  position: absolute;
+  top: 1.25rem;
+  right: 1.25rem;
+  background: #f3f4f6;
+  border: none;
+  border-radius: 50%;
+  width: 48px;  /* Increased from 32px to 48px (Mobile Friendly) */
+  height: 48px; /* Increased from 32px to 48px */
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.75rem; /* Larger icon */
+  color: #6b7280;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  z-index: 10;
+
+  &:hover { 
+    background: #e5e7eb; 
+    color: #111827; 
+    transform: scale(1.1); /* Subtle zoom on hover */
+  }
+
+  &:active {
+    transform: scale(0.95);
+  }
+`;
+
+// --- Typography ---
+
+const Label = styled.div`
   font-size: 0.875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
   font-weight: 600;
-  color: #4a5568;
+  opacity: 0.8;
   margin-bottom: 0.5rem;
 `;
 
-const PasswordInput = styled.input`
-  width: 100%;
-  max-width: 320px;
-  padding: 0.75rem;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  font-size: 1rem;
-  outline: none;
-  transition: all 0.2s;
-
-  &:focus {
-    border-color: #3182ce;
-    box-shadow: 0 0 0 3px rgba(49, 130, 206, 0.15);
-  }
-
-  &::placeholder {
-    color: #a0aec0;
-  }
+const BigNumber = styled.div`
+  font-size: 3.5rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1;
 `;
 
-const HelperText = styled.p`
-  font-size: 0.75rem;
-  color: #718096;
-  margin-top: 0.5rem;
+const CardHeader = styled.div`
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
 `;
 
-const DropzoneContainer = styled.div<{ $isDragActive: boolean }>`
-  border: 2px dashed ${props => props.$isDragActive ? '#3182ce' : '#cbd5e0'};
-  background-color: ${props => props.$isDragActive ? '#ebf8ff' : '#f8fafc'};
-  border-radius: 8px;
-  padding: 4rem 2rem;
-  text-align: center;
-  cursor: pointer;
-  transition: all 0.2s ease-in-out;
-  
-  &:hover {
-    border-color: #a0aec0;
-    background-color: #f1f5f9;
-  }
+const CategoryTitle = styled.h3`
+  font-size: 1.25rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: #374151;
 `;
 
-const DropzoneText = styled.p`
-  color: #4a5568;
-  font-size: 1rem;
-  font-weight: 500;
+const CategoryTotal = styled.div<{ $color: string }>`
+  font-size: 2rem;
+  font-weight: 800;
+  color: ${props => props.$color};
+  letter-spacing: -0.02em;
 `;
 
-const ErrorMessage = styled.div`
-  margin-top: 1rem;
-  padding: 1rem;
-  background-color: #fff5f5;
-  color: #c53030;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  border-left: 4px solid #f56565;
-`;
-
-// --- Table Styles ---
-
-const TableWrapper = styled.div`
-  overflow-x: auto;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-`;
-
-const Table = styled.table`
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-  text-align: left;
-`;
-
-const Th = styled.th`
-  background-color: #f7fafc;
-  color: #4a5568;
-  font-weight: 600;
-  padding: 1rem;
-  border-bottom: 2px solid #e2e8f0;
-  white-space: nowrap;
-`;
-
-const Tr = styled.tr`
-  border-bottom: 1px solid #edf2f7;
-  transition: background-color 0.15s;
-
-  &:last-child {
-    border-bottom: none;
-  }
-
-  &:hover {
-    background-color: #f8fafc;
-  }
-`;
-
-const Td = styled.td<{ $align?: 'left' | 'right' | 'center' }>`
-  padding: 1rem;
-  color: #2d3748;
-  vertical-align: middle;
-  text-align: ${props => props.$align || 'left'};
-`;
-
-const Badge = styled.span<{ $type: 'DEBIT' | 'CREDIT' }>`
-  display: inline-block;
-  padding: 0.25rem 0.75rem;
-  border-radius: 9999px;
+const TxCountBadge = styled.span`
+  background-color: #f3f4f6;
+  color: #6b7280;
+  padding: 4px 8px;
+  border-radius: 99px;
   font-size: 0.75rem;
   font-weight: 600;
+`;
+
+// --- Transaction List Styles ---
+
+const DateHeader = styled.div`
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #9ca3af;
+  margin-top: 1.5rem;
+  margin-bottom: 0.5rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-
-  ${props => props.$type === 'CREDIT'
-    ? css`
-        background-color: #c6f6d5;
-        color: #22543d;
-      `
-    : css`
-        background-color: #fed7d7;
-        color: #822727;
-      `
-  }
 `;
 
-const Button = styled.button`
-  background-color: #3182ce;
-  color: white;
-  padding: 0.5rem 1rem;
-  border-radius: 6px;
+const TxRow = styled.div`
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 0;
+  border-bottom: 1px solid #f9fafb;
+  font-size: 0.95rem;
+
+  &:last-child { border-bottom: none; }
+`;
+
+const TxDesc = styled.div`
   font-weight: 500;
-  font-size: 0.875rem;
-  border: none;
-  cursor: pointer;
-  transition: background 0.2s;
-
-  &:hover {
-    background-color: #2b6cb0;
-  }
+  color: #374151;
+  margin-bottom: 0.25rem;
 `;
 
-const ToggleLink = styled.button`
-  background: none;
-  border: none;
-  color: #718096;
-  font-size: 0.875rem;
-  text-decoration: underline;
-  cursor: pointer;
-  margin-top: 1rem;
-
-  &:hover {
-    color: #4a5568;
-  }
-`;
-
-const DebugTextArea = styled.textarea`
-  width: 100%;
-  height: 300px;
-  margin-top: 1rem;
-  padding: 1rem;
-  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+const TxMeta = styled.div`
   font-size: 0.75rem;
-  background-color: #1a202c; /* Dark bg */
-  color: #a0aec0; /* Light text for contrast */
-  border-radius: 6px;
-  resize: vertical;
+  color: #9ca3af;
 `;
 
-// --- Main Component ---
+const TxAmount = styled.div`
+  font-family: 'Monaco', 'Consolas', monospace;
+  font-weight: 600;
+  color: #111827;
+  font-size: 1rem;
+`;
 
+// --- Upload Styles ---
+const UploadContainer = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 80vh;
+`;
+
+const UploadZone = styled.div<{ $isDragActive: boolean }>`
+  width: 100%;
+  max-width: 500px;
+  padding: 4rem;
+  border: 2px dashed ${props => props.$isDragActive ? '#3b82f6' : '#d1d5db'};
+  border-radius: 24px;
+  background-color: ${props => props.$isDragActive ? '#eff6ff' : 'white'};
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.2s;
+  &:hover { border-color: #9ca3af; transform: scale(1.01); }
+`;
+
+// --- Helpers ---
 const getCategoryColor = (cat: Category) => {
   switch (cat) {
-    case 'FOOD': return { bg: '#FEF3C7', text: '#92400E' }; // Amber
-    case 'GROCERIES': return { bg: '#D1FAE5', text: '#065F46' }; // Emerald
-    case 'TRANSPORT': return { bg: '#DBEAFE', text: '#1E40AF' }; // Blue
-    case 'SHOPPING': return { bg: '#FCE7F3', text: '#9D174D' }; // Pink
-    case 'UTILITIES': return { bg: '#E0E7FF', text: '#3730A3' }; // Indigo
-    case 'FINANCIAL': return { bg: '#F3F4F6', text: '#1F2937' }; // Gray
-    default: return { bg: '#F3F4F6', text: '#6B7280' };
+    case 'FOOD': return '#d97706';
+    case 'GROCERIES': return '#059669';
+    case 'TRANSPORT': return '#2563eb';
+    case 'SHOPPING': return '#db2777';
+    case 'UTILITIES': return '#4f46e5';
+    case 'FINANCIAL': return '#4b5563';
+    case 'TRAVEL': return '#ea580c';
+    default: return '#6b7280';
   }
 };
 
-const CategoryBadge = styled.span<{ $cat: Category }>`
-  display: inline-block;
-  padding: 0.25rem 0.75rem;
-  border-radius: 6px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  background-color: ${props => getCategoryColor(props.$cat).bg};
-  color: ${props => getCategoryColor(props.$cat).text};
-`;
+const getCategoryIcon = (cat: Category) => {
+  switch (cat) {
+    case 'FOOD': return '🍔';
+    case 'GROCERIES': return '🥦';
+    case 'TRANSPORT': return '⛽';
+    case 'SHOPPING': return '🛍️';
+    case 'UTILITIES': return '⚡';
+    case 'FINANCIAL': return '🏦';
+    case 'TRAVEL': return '✈️';
+    case 'HEALTH': return '🏥';
+    default: return '📦';
+  }
+};
+
+// --- Main Component ---
 
 export default function StatementUploader() {
-  const [rawText, setRawText] = useState<string>('');
-  const [password, setPassword] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [showDebug, setShowDebug] = useState(false);
-  const [detectedBank, setDetectedBank] = useState<string | null>(null);
+  const [password, setPassword] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState<any | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
 
+  // Close sheet on Escape key
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedGroup(null);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, []);
 
   const onDrop = useCallback((acceptedFiles: File[]) => {
     const file = acceptedFiles[0];
-    if (file) {
-      extractTextFromPDF(file);
-    }
+    if (file) processFile(file);
   }, [password]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDrop,
-    accept: { 'application/pdf': ['.pdf'] },
-    multiple: false
+    onDrop, accept: { 'application/pdf': ['.pdf'] }, multiple: false
   });
 
-  const extractTextFromPDF = async (file: File) => {
+  const processFile = async (file: File) => {
     setIsLoading(true);
-    setError(null);
-    setRawText('');
-    setTransactions([]);
-
     try {
       const arrayBuffer = await file.arrayBuffer();
-
-      const loadingTask = pdfjsLib.getDocument({
-        data: arrayBuffer,
-        password: password,
-      });
-
+      const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer, password });
       const pdf = await loadingTask.promise;
       let fullText = '';
-
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
         const textContent = await page.getTextContent();
-        const pageStrings = textContent.items.map((item: any) => item.str);
-
-        fullText += `--- Page ${i} ---\n`;
-        fullText += pageStrings.join('\n');
-        fullText += '\n\n';
+        fullText += textContent.items.map((item: any) => item.str).join(' ') + '\n';
       }
-
-      setRawText(fullText);
-
-      // --- NEW LOGIC START ---
-      try {
-        const result = parseStatement(fullText);
-        setTransactions(result.data);
-        setDetectedBank(result.bank);
-      } catch (err: any) {
-        if (err.message === 'UNSUPPORTED_BANK') {
-          setError('We could not detect a supported bank (Maybank or CIMB).');
-          setTransactions([]);
-        } else {
-          throw err; // rethrow unexpected errors
-        }
-      }
-      // --- NEW LOGIC END ---
-
-    } catch (err: any) {
-      console.error(err);
-      if (err.name === 'PasswordException') {
-        setError('Incorrect Password. Please check your input and try again.');
-      } else {
-        setError('Failed to parse PDF. Please ensure this is a valid bank statement.');
-      }
+      setTransactions(parseStatement(fullText).data);
+    } catch (err) {
+      alert('Error parsing PDF. Check password or file format.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleReset = () => {
-    setTransactions([]);
-    setRawText('');
-    setError(null);
-    setPassword('');
-  };
+  const groupedData = useMemo(() => {
+    const groups: Record<string, { total: number; items: Transaction[] }> = {};
+    let grandTotal = 0;
 
-  return (
-    <Container>
-      <Header>
-        <PageTitle>Expenses Tracker</PageTitle>
-        {transactions.length > 0 && (
-          <Button onClick={handleReset}>Upload New File</Button>
-        )}
-      </Header>
+    transactions.forEach(tx => {
+      if (tx.type === 'DEBIT') {
+        if (!groups[tx.category]) groups[tx.category] = { total: 0, items: [] };
+        groups[tx.category].items.push(tx);
+        groups[tx.category].total += tx.amount;
+        grandTotal += tx.amount;
+      }
+    });
 
-      {/* Upload Section - Only show if no transactions yet */}
-      {transactions.length === 0 && (
-        <Card>
-          <Title>1. Upload Statement</Title>
+    return {
+      sorted: Object.entries(groups)
+        .map(([cat, data]) => ({ category: cat, ...data }))
+        .sort((a, b) => b.total - a.total),
+      grandTotal
+    };
+  }, [transactions]);
 
-          <FormGroup>
-            <Label>PDF Password (Optional)</Label>
-            <PasswordInput
-              type="text"
-              placeholder="e.g. IC Number or Birth Date"
+  if (transactions.length === 0) {
+    return (
+      <PageWrapper>
+        <UploadContainer>
+          <div style={{ marginBottom: '2rem', textAlign: 'center' }}>
+            <h1 style={{ fontSize: '3rem', fontWeight: 800, color: '#111827', marginBottom: '0.5rem' }}>Expenses.</h1>
+            <p style={{ color: '#6b7280', fontSize: '1.1rem' }}>Upload your bank statement PDF.</p>
+          </div>
+
+          <div style={{ width: '100%', maxWidth: '300px', marginBottom: '1.5rem' }}>
+            <input
+              type="password"
+              placeholder="PDF Password (if any)"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={e => setPassword(e.target.value)}
+              style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #d1d5db', textAlign: 'center' }}
             />
-            <HelperText>* If your PDF is encrypted, enter the password here before dropping the file.</HelperText>
-          </FormGroup>
+          </div>
 
-          <DropzoneContainer {...getRootProps()} $isDragActive={isDragActive}>
+          <UploadZone {...getRootProps()} $isDragActive={isDragActive}>
             <input {...getInputProps()} />
             {isLoading ? (
-              <DropzoneText style={{ color: '#3182ce' }}>Processing PDF...</DropzoneText>
+              <p style={{ color: '#2563eb', fontWeight: 600 }}>Reading Statement...</p>
             ) : (
               <div>
-                <DropzoneText>Drag & drop your bank statement (PDF) here</DropzoneText>
-                <HelperText>or click to browse files</HelperText>
+                <span style={{ fontSize: '3rem' }}>📂</span>
+                <p style={{ marginTop: '1rem', fontWeight: 500, color: '#374151' }}>Drop PDF here</p>
               </div>
             )}
-          </DropzoneContainer>
+          </UploadZone>
+        </UploadContainer>
+      </PageWrapper>
+    );
+  }
 
-          {error && <ErrorMessage>{error}</ErrorMessage>}
-        </Card>
-      )}
+  return (
+    <PageWrapper>
+      <Container>
+        <Header>
+          <Logo>Expenses.</Logo>
+          <button
+            onClick={() => setTransactions([])}
+            style={{ padding: '0.5rem 1.25rem', background: '#e5e7eb', border: 'none', borderRadius: '99px', cursor: 'pointer', fontWeight: 600, color: '#374151' }}
+          >
+            Upload New
+          </button>
+        </Header>
 
-      {/* Results Section */}
-      {transactions.length > 0 && (
-        <Card>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-            <Title>Parsed Transactions ({transactions.length})</Title>
-            {detectedBank && (
-              <span style={{
-                padding: '4px 12px',
-                borderRadius: '20px',
-                fontSize: '0.75rem',
-                fontWeight: 'bold',
-                backgroundColor: detectedBank === 'Maybank' ? '#FFD700' : '#ED1C24', // Yellow for Maybank, Red for CIMB
-                color: detectedBank === 'Maybank' ? '#000' : '#FFF'
-              }}>
-                {detectedBank}
-              </span>
-            )}
-          </div>
-          <TableWrapper>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Date</Th>
-                  <Th>Category</Th>
-                  <Th>Description</Th>
-                  <Th style={{ textAlign: 'right' }}>Amount</Th>
-                  <Th style={{ textAlign: 'center' }}>Type</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {transactions.map((tx) => (
-                  <Tr key={tx.id}>
-                    <Td style={{ whiteSpace: 'nowrap' }}>{tx.date}</Td>
-                    <Td>
-                      <CategoryBadge $cat={tx.category}>
-                        {tx.category}
-                      </CategoryBadge>
-                    </Td>
-                    <Td>{tx.description}</Td>
-                    <Td $align="right" style={{ fontFamily: 'monospace', fontWeight: 600 }}>
+        {/* Hero Section */}
+        <SummarySection>
+          <HeroCard>
+            <Label style={{ color: '#9ca3af' }}>Total Spent</Label>
+            <BigNumber>
+              <span style={{ fontSize: '2rem', verticalAlign: 'top', marginRight: '8px', opacity: 0.7 }}>RM</span>
+              {groupedData.grandTotal.toLocaleString('en-MY', { maximumFractionDigits: 0 })}
+            </BigNumber>
+          </HeroCard>
+        </SummarySection>
+
+        {/* Category Grid */}
+        <CategoryGrid>
+          {groupedData.sorted.map((group) => {
+            const color = getCategoryColor(group.category as Category);
+
+            return (
+              <CategoryCard
+                key={group.category}
+                onClick={() => setSelectedGroup(group)}
+              >
+                <CardHeader>
+                  <CategoryTitle>
+                    <span>{getCategoryIcon(group.category as Category)}</span>
+                    {group.category}
+                  </CategoryTitle>
+                  <TxCountBadge>{group.items.length}</TxCountBadge>
+                </CardHeader>
+
+                <CategoryTotal $color={color}>
+                  <span style={{ fontSize: '1rem', opacity: 0.5, marginRight: '4px', color: '#6b7280' }}>RM</span>
+                  {group.total.toLocaleString('en-MY', { maximumFractionDigits: 2 })}
+                </CategoryTotal>
+              </CategoryCard>
+            );
+          })}
+        </CategoryGrid>
+      </Container>
+
+      {/* Side Sheet Drawer */}
+      {selectedGroup && (
+        <>
+          <Overlay onClick={() => setSelectedGroup(null)} />
+          <SideSheet>
+            <SheetHeader>
+              <CloseButton onClick={() => setSelectedGroup(null)}>×</CloseButton>
+              <Label style={{ color: getCategoryColor(selectedGroup.category) }}>Category Details</Label>
+              <SheetTitle>
+                <span>{getCategoryIcon(selectedGroup.category)}</span>
+                {selectedGroup.category}
+              </SheetTitle>
+              <div style={{ fontSize: '1.5rem', fontWeight: 800, color: '#1f2937' }}>
+                RM {selectedGroup.total.toLocaleString('en-MY', { minimumFractionDigits: 2 })}
+              </div>
+            </SheetHeader>
+
+            <SheetContent>
+              {selectedGroup.items.map((tx: Transaction) => (
+                <div key={tx.id}>
+                  {/* Optional: Add Date Headers if you want to group by date inside the list */}
+                  {/* <DateHeader>{tx.date}</DateHeader> */}
+
+                  <TxRow>
+                    <div>
+                      <TxDesc>{tx.description}</TxDesc>
+                      <TxMeta>{tx.date} • {tx.type}</TxMeta>
+                    </div>
+                    <TxAmount>
                       {tx.amount.toFixed(2)}
-                    </Td>
-                    <Td $align="center">
-                      <Badge $type={tx.type}>{tx.type}</Badge>
-                    </Td>
-                  </Tr>
-                ))}
-              </tbody>
-            </Table>
-          </TableWrapper>
-        </Card>
+                    </TxAmount>
+                  </TxRow>
+                </div>
+              ))}
+            </SheetContent>
+          </SideSheet>
+        </>
       )}
-
-      {/* Debug Toggle */}
-      {rawText && (
-        <div style={{ textAlign: 'center', paddingBottom: '2rem' }}>
-          <ToggleLink onClick={() => setShowDebug(!showDebug)}>
-            {showDebug ? 'Hide Raw Text' : 'Debug: Show Raw PDF Text'}
-          </ToggleLink>
-
-          {showDebug && (
-            <DebugTextArea
-              readOnly
-              value={rawText}
-              placeholder="Raw extracted text will appear here..."
-            />
-          )}
-        </div>
-      )}
-    </Container>
+    </PageWrapper>
   );
 }
